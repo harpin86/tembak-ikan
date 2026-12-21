@@ -59,8 +59,8 @@ ol li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 <div class="row"><button class="tmus"></button><button class="tvoi"></button></div>
 <p>Koin hanya untuk bermain, tidak bisa dibeli atau diuangkan.</p></section>
 <section id="s-bot" hidden><h2>Lawan bot</h2><p>Jumlah bot</p><div class="row" id="nbot"><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button></div><p>Kemampuan bot</p><div class="row" id="dbot"><button data-v="0">Santai</button><button data-v="1">Jago</button><button data-v="2">Dewa</button></div><button class="go" id="gobot">Mulai tanding</button><button data-go="home">Kembali</button></section>
-<section id="s-online" hidden><h2>Main online</h2><label for="nick">Nama kamu</label><input id="nick" maxlength="10" autocomplete="off"><button class="go" id="make">Buat ruang</button><label for="join">Atau masukkan kode dari teman</label><div class="row"><input id="join" maxlength="4" autocomplete="off" autocapitalize="characters"><button id="gojoin">Gabung</button></div><p class="err" id="oerr" role="alert"></p><p>Teman harus kamu undang lewat tombol bagikan dan masuk ke akun Claude mereka.</p><claude-share></claude-share><button data-go="home">Kembali</button></section>
-<section id="s-lobby" hidden><h2>Ruang tunggu</h2><p>Bagikan kode ini ke temanmu</p><div id="code"></div><ol id="plist"></ol><div id="hostbox"><p>Tambah bot</p><div class="row" id="obot"><button data-v="0">0</button><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button></div></div><button class="go" id="gohost">Mulai tanding</button><p id="lwait">Menunggu tuan rumah memulai.</p><button class="quit">Keluar ruang</button></section>
+<section id="s-online" hidden><h2>Main online</h2><label for="nick">Nama kamu</label><input id="nick" maxlength="10" autocomplete="off"><button class="go" id="make">Buat ruang</button><label for="join">Atau masukkan kode dari teman</label><div class="row"><input id="join" maxlength="4" autocomplete="off" autocapitalize="characters"><button id="gojoin">Gabung</button></div><p class="err" id="oerr" role="alert"></p><p>Tidak perlu akun. HP kalian tersambung langsung, jadi pemain satu ruang bisa mengetahui alamat IP masing-masing. Bagikan kode hanya ke orang yang kamu kenal.</p><button data-go="home">Kembali</button></section>
+<section id="s-lobby" hidden><h2>Ruang tunggu</h2><p>Bagikan kode ini ke temanmu</p><div id="code"></div><button id="invite">Kirim tautan ajakan</button><ol id="plist"></ol><div id="hostbox"><p>Tambah bot</p><div class="row" id="obot"><button data-v="0">0</button><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button></div></div><button class="go" id="gohost">Mulai tanding</button><p id="lwait">Menunggu tuan rumah memulai.</p><button class="quit">Keluar ruang</button></section>
 <section id="s-pause" hidden><h2>Jeda</h2><p id="pnote"></p><button class="go" id="resume">Lanjut berburu</button><div class="row"><button class="tmus"></button><button class="tvoi"></button></div><button class="quit">Kembali ke menu</button></section>
 <section id="s-over" hidden><h2 id="otitle"></h2><ol id="rank"></ol><button class="go" id="again">Tanding lagi</button><button class="quit">Kembali ke menu</button></section>
 </div></main>
@@ -253,17 +253,34 @@ const loop=n=>{const dt=Math.min((n-last)/1000,.05);last=n;if(run){mode==='guest
 
 // ---- online: tuan rumah menghitung permainan, tamu mengirim bidikan ----
 let lobby=null,rm=null,code='',hostPeer=null,gotQ=-1,moveAt=0,seenKill=0,seenMsg=0,since=0,cnt=[0,0],wantT=0,phase=0;
-const useRoom=window.claude?.use?window.claude.use('room').then(r=>lobby=r).catch(()=>null):Promise.resolve(null);
+// Ruang antar-HP lewat WebRTC. PeerJS hanya mempertemukan pemain; data game lewat sambungan langsung.
+const NET={};
+const loadPeer=()=>window.Peer?Promise.resolve():new Promise((ok,no)=>{const e=document.createElement('script');e.src='vendor/peerjs.min.js';e.onload=ok;e.onerror=()=>{e.remove();no({code:'network'})};document.head.append(e)});
+const joinRoom=async(name,host)=>{await loadPeer();const hid='samudra-ganas-'+name,peer=host?new Peer(hid,NET):new Peer(NET),links=new Map();let mine={},closed=false;
+ const drop=c=>{if(links.get(c.peer)?.c===c)links.delete(c.peer);c.close()};
+ const wire=c=>{c.on('data',d=>{const l=links.get(c.peer);if(!l||l.c!==c||!d||typeof d!=='object'||Array.isArray(d))return;l.p=d;l.t=performance.now()});c.on('close',()=>drop(c));c.on('error',()=>drop(c))};
+ const push=c=>{if(c.open&&(c.dataChannel?.bufferedAmount||0)<20000)c.send(mine)};
+ const stop=()=>{closed=true;for(const l of links.values())l.c.close();links.clear();setTimeout(()=>peer.destroy(),200)};
+ try{await new Promise((ok,no)=>{const tm=setTimeout(()=>no({code:'timeout'}),15000),done=()=>{clearTimeout(tm);ok()};
+  peer.on('error',e=>{clearTimeout(tm);no({code:e.type})});
+  peer.on('open',()=>{if(links.size||closed)return;if(host)return done();const c=peer.connect(hid,{reliable:true,serialization:'json'});wire(c);c.on('open',()=>{links.set(c.peer,{c,p:{},t:performance.now()});done()})})})}
+ catch(e){stop();throw e}
+ if(host)peer.on('connection',c=>{if(closed||links.size>=6)return c.on('open',()=>c.close());wire(c);c.on('open',()=>links.set(c.peer,{c,p:{},t:performance.now()}))});
+ peer.on('disconnected',()=>{if(!closed&&host)setTimeout(()=>{if(!closed&&peer.disconnected&&!peer.destroyed)peer.reconnect()},2000)});
+ return{presence:async p=>{Object.assign(mine,p);const n=performance.now();for(const l of[...links.values()])n-l.t>20000?drop(l.c):push(l.c)},
+  peers:()=>[{peer:peer.id,sameTab:true,kind:'viewer',presence:mine},...[...links].map(([k,l])=>({peer:k,sameTab:false,kind:'viewer',presence:l.p}))],
+  leave:async()=>stop()}};
+lobby={join:joinRoom};const useRoom=Promise.resolve(lobby);
 const clean=s=>String(s??'').replace(/[^\p{L}\p{N} ._-]/gu,'').trim().slice(0,10)||'Pemain';
 const leave=()=>{if(rm){const r=rm;rm=null;r.leave().catch(()=>{})}hostPeer=null;gotQ=-1;phase=0};
 const err=s=>{$('oerr').textContent=s};
 const enter=async(c,host)=>{st.name=clean($('nick').value);save();audio();err('Menyambungkan...');$('make').disabled=$('gojoin').disabled=true;
- try{const r=lobby||await Promise.race([useRoom,new Promise(z=>setTimeout(z,8000))]);if(!r)throw 0;const j=await r.join('sg-'+c.toLowerCase());home();mode=host?'host':'guest';code=c;rm=j;cnt=[0,0];wantT=0;since=performance.now();seenKill=seenMsg=0;err('');world();
+ try{const r=lobby||await Promise.race([useRoom,new Promise(z=>setTimeout(z,8000))]);if(!r)throw 0;const j=await r.join(c.toLowerCase(),host);home();mode=host?'host':'guest';code=c;rm=j;cnt=[0,0];wantT=0;since=performance.now();seenKill=seenMsg=0;err('');world();
   if(host){phase=0;P=[player(0,{me:1,name:st.name})]}else j.presence({n:st.name,j:1}).catch(()=>{});lobbyUi();show('lobby')}
- catch(e){err(e&&e.code==='limit_reached'?'Ruang sedang penuh. Coba lagi sebentar.':'Belum bisa tersambung. Pastikan kamu masuk ke akun Claude dan diundang ke game ini.')}
+ catch(e){err({'peer-unavailable':'Ruang tidak ditemukan. Periksa kodenya, dan pastikan pembuat ruang masih membuka game.','unavailable-id':'Kode itu sedang dipakai. Tekan Buat ruang sekali lagi.',timeout:'Sambungan terlalu lama. Coba pakai Wi-Fi yang sama atau jaringan lain.','browser-incompatible':'Browser ini tidak mendukung main online. Coba Chrome atau Safari terbaru.'}[e?.code]||'Belum bisa tersambung. Periksa internet kamu, lalu coba lagi.')}
  $('make').disabled=$('gojoin').disabled=false};
 const guests=()=>rm?rm.peers().filter(p=>!p.sameTab&&p.kind==='viewer'&&p.presence.j===1):[];
-const lobbyUi=()=>{$('code').textContent=code;const h=mode==='host';$('hostbox').hidden=$('gohost').hidden=!h;$('lwait').hidden=h;let L;if(h){const gs=guests().slice(0,3),nb=Math.min(st.ob||0,3-gs.length);L=[[st.name,'Tuan rumah'],...gs.map(p=>[clean(p.presence.n),'Siap']),...BOT.slice(0,nb).map(n=>[n,'Bot'])];$('gohost').disabled=L.length<2}else{const s=hostState();L=s&&Array.isArray(s.l)?s.l.slice(0,4).map(x=>[clean(x[0]),x[1]===0?'Tuan rumah':x[1]===2?'Bot':'Siap']):[];$('lwait').textContent=s?'Menunggu tuan rumah memulai.':performance.now()-since>7000?'Ruang tidak ditemukan. Periksa kodenya, lalu coba lagi.':'Mencari ruang...'}
+const lobbyUi=()=>{$('code').textContent=code;const h=mode==='host';$('hostbox').hidden=$('gohost').hidden=$('invite').hidden=!h;$('lwait').hidden=h;let L;if(h){const gs=guests().slice(0,3),nb=Math.min(st.ob||0,3-gs.length);L=[[st.name,'Tuan rumah'],...gs.map(p=>[clean(p.presence.n),'Siap']),...BOT.slice(0,nb).map(n=>[n,'Bot'])];$('gohost').disabled=L.length<2}else{const s=hostState();L=s&&Array.isArray(s.l)?s.l.slice(0,4).map(x=>[clean(x[0]),x[1]===0?'Tuan rumah':x[1]===2?'Bot':'Siap']):[];$('lwait').textContent=s?'Menunggu tuan rumah memulai.':performance.now()-since>7000?'Ruang tidak ditemukan. Periksa kodenya, lalu coba lagi.':'Mencari ruang...'}
  const key=JSON.stringify(L);if($('plist').dataset.k!==key){$('plist').dataset.k=key;$('plist').replaceChildren(...L.map(x=>row(x[0],x[1])))}};
 const hostGo=()=>{mode='host';reset();P=[player(0,{me:1,name:st.name})];for(const q of guests().slice(0,3))P.push(player(P.length,{name:clean(q.presence.n),peer:q.peer,used:[num(q.presence.u?.[0]),num(q.presence.u?.[1])]}));for(let i=0;i<(st.ob||0)&&P.length<4;i++)P.push(player(P.length,{name:BOT[i],skill:st.db}));phase=1;begin()};
 const hostState=()=>{if(!rm)return null;const ps=rm.peers();let h=ps.find(p=>p.peer===hostPeer);if(!h&&!hostPeer){h=ps.find(p=>!p.sameTab&&p.kind==='viewer'&&p.presence.g);if(h)hostPeer=h.peer}return h?h.presence.g||null:null};
@@ -308,6 +325,7 @@ $('gobot').onclick=versus;$('gohost').onclick=hostGo;$('pause').onclick=pause;
 $('resume').onclick=()=>{audio();paused=false;run=!over;show('')};
 $('again').onclick=()=>mode==='bot'?versus():mode==='duo'?duo():(phase=0,over=false,P=[P[0]],fish=[],shots=[],lobbyUi(),show('lobby'));
 $('make').onclick=()=>enter(Array.from({length:4},()=>pick([...'ABCDEFGHJKMNPQRSTUVWXYZ'])).join(''),true);
+$('invite').onclick=async()=>{const u=location.href.split('#')[0]+'#'+code,b=$('invite');try{if(navigator.share)await navigator.share({title:'Samudra Ganas',text:'Main Samudra Ganas bareng yuk! Kode: '+code,url:u});else{await navigator.clipboard.writeText(u);b.textContent='Tautan disalin';setTimeout(()=>b.textContent='Kirim tautan ajakan',2000)}}catch(e){if(e.name!=='AbortError')$('code').textContent=code}};
 $('gojoin').onclick=()=>{const c=$('join').value.toUpperCase().replace(/[^A-Z]/g,'');c.length===4?enter(c,false):err('Kode ruang terdiri dari 4 huruf.')};
 $('join').onkeydown=e=>{if(e.key==='Enter')$('gojoin').click()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(!online())pause();ac?.suspend()}else ac?.resume()});
@@ -316,6 +334,7 @@ addEventListener('keyup',e=>{const p=me();if(!p)return;if(/Arrow(L|R)/.test(e.ke
 const ro=new ResizeObserver(size);ro.observe(cv);size();
 const boot=s=>{load(s);home();requestAnimationFrame(n=>{last=n;loop(n)})};
 window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data);
-// Mode online memakai layanan ruang milik Claude, jadi disembunyikan di luar claude.ai
-if(!window.claude?.use)document.querySelector('[data-go=online]').hidden=true;
+// Tautan ajakan: alamat game + #KODE langsung membuka layar gabung
+const invited=()=>{const c=location.hash.slice(1).toUpperCase();if(/^[A-Z]{4}$/.test(c)&&!rm&&!run){show('online');$('nick').value=st.name;$('join').value=c;err('')}};
+invited();addEventListener('hashchange',invited);
 }</script></body></html>
